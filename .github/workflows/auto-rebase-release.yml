@@ -24,7 +24,7 @@ concurrency:
 
 env:
   POINTER: released
-  UPSTREAM_URL: https://github.com/sourcegit-scm/sourcegit.git
+  UPSTREAM_URL: https://github.com/sourcegit-org/sourcegit.git
 
 jobs:
   prepare:
@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          UPSTREAM_TAG=$(gh api repos/sourcegit-scm/sourcegit/releases/latest --jq '.tag_name')
+          UPSTREAM_TAG=$(gh api repos/sourcegit-org/sourcegit/releases/latest --jq '.tag_name')
           echo "Latest upstream release: $UPSTREAM_TAG"
           if ! echo "$UPSTREAM_TAG" | grep -qE '^v[0-9]{4}\.[0-9]+$'; then
             echo "::error::Upstream tag '$UPSTREAM_TAG' is not in vYYYY.NN form; refusing to build."
@@ -78,20 +78,35 @@ jobs:
           fi
           NUM=${UPSTREAM_TAG#v}
 
-          # Already released this upstream version? (--refs drops peeled ^{} lines.)
+          # Fork tags for this upstream version (--refs drops peeled ^{} lines),
+          # and which of them actually have a published release. "Released" means
+          # a release exists, NOT merely a tag: the tag is pushed before the build,
+          # so a failed/cancelled build leaves a tag without a release, and that
+          # must be retried on the next run rather than counted as done.
           EXISTING_TAGS=$(git ls-remote --refs --tags origin "refs/tags/v${NUM}.*" | awk -F/ '{print $NF}')
-          EXISTING=$(printf '%s' "$EXISTING_TAGS" | grep -c . || true)
-          if [ "$EXISTING" -gt 0 ] && [ "${FORCE:-false}" != "true" ]; then
-            echo "A fork release for $UPSTREAM_TAG already exists ($EXISTING tag(s)). Re-run with force=true to rebuild."
+          RELEASED_TAGS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+            --jq '.[] | select(.draft | not) | .tag_name' | grep -E "^v${NUM//./\\.}\.[0-9]+$" || true)
+          RELEASED=$(printf '%s' "$RELEASED_TAGS" | grep -c . || true)
+          if [ "$RELEASED" -gt 0 ] && [ "${FORCE:-false}" != "true" ]; then
+            echo "A fork release for $UPSTREAM_TAG already exists ($RELEASED release(s)). Re-run with force=true to rebuild."
             echo "should_release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # Next build number = highest existing build for this upstream + 1.
+          # Highest existing build for this upstream. If its tag never got a
+          # release, reuse that tag (retry the build); otherwise take the next number.
           MAX=$(printf '%s\n' "$EXISTING_TAGS" | awk -F. '{print $NF}' | sort -n | tail -1)
-          BUILD=$(( ${MAX:-0} + 1 ))
+          REUSE_TAG=false
+          if [ -n "$MAX" ] && ! printf '%s\n' "$RELEASED_TAGS" | grep -Fxq "v${NUM}.${MAX}"; then
+            BUILD=$MAX
+            REUSE_TAG=true
+            echo "Tag v${NUM}.${BUILD} exists without a release (earlier build failed?); retrying it."
+          else
+            BUILD=$(( ${MAX:-0} + 1 ))
+          fi
           {
             echo "should_release=true"
+            echo "reuse_tag=$REUSE_TAG"
             echo "upstream_tag=$UPSTREAM_TAG"
             echo "vendor_branch=vendor/${UPSTREAM_TAG}"
             echo "fork_tag=v${NUM}.${BUILD}"
@@ -100,7 +115,8 @@ jobs:
           echo "Planning v${NUM}.${BUILD} from vendor/${UPSTREAM_TAG} (upstream $UPSTREAM_TAG)."
 
       - name: Ensure vendor branch, then tag
-        if: steps.plan.outputs.should_release == 'true'
+        # Skipped when retrying an existing tag: branch and tag are already pushed.
+        if: steps.plan.outputs.should_release == 'true' && steps.plan.outputs.reuse_tag != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
