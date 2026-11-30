@@ -110,6 +110,10 @@ namespace SourceGit.Views
                     FileName = "powershell",
                     Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" + script + "\"",
                     UseShellExecute = true,
+                    // Must NOT inherit our working directory: Scoop's shortcut starts
+                    // us in <scoop>\apps\sourcegit\current, and a console sitting in
+                    // that directory keeps it "in use", so scoop can't unlink it.
+                    WorkingDirectory = Path.GetTempPath(),
                 });
             }
             catch
