@@ -87,20 +87,21 @@ jobs:
           RELEASED_TAGS=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
             --jq '.[] | select(.draft | not) | .tag_name' | grep -E "^v${NUM//./\\.}\.[0-9]+$" || true)
           RELEASED=$(printf '%s' "$RELEASED_TAGS" | grep -c . || true)
-          if [ "$RELEASED" -gt 0 ] && [ "${FORCE:-false}" != "true" ]; then
-            echo "A fork release for $UPSTREAM_TAG already exists ($RELEASED release(s)). Re-run with force=true to rebuild."
-            echo "should_release=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
 
           # Highest existing build for this upstream. If its tag never got a
-          # release, reuse that tag (retry the build); otherwise take the next number.
+          # release, reuse that tag (retry the build). This comes BEFORE the
+          # "already released" skip, so a failed forced rebuild (vX.2 on top of a
+          # released vX.1) is retried by the next scheduled run too.
           MAX=$(printf '%s\n' "$EXISTING_TAGS" | awk -F. '{print $NF}' | sort -n | tail -1)
           REUSE_TAG=false
           if [ -n "$MAX" ] && ! printf '%s\n' "$RELEASED_TAGS" | grep -Fxq "v${NUM}.${MAX}"; then
             BUILD=$MAX
             REUSE_TAG=true
             echo "Tag v${NUM}.${BUILD} exists without a release (earlier build failed?); retrying it."
+          elif [ "$RELEASED" -gt 0 ] && [ "${FORCE:-false}" != "true" ]; then
+            echo "A fork release for $UPSTREAM_TAG already exists ($RELEASED release(s)). Re-run with force=true to rebuild."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
           else
             BUILD=$(( ${MAX:-0} + 1 ))
           fi
