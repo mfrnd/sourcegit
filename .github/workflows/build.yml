@@ -21,8 +21,11 @@ jobs:
           - name: macOS (Intel)
             os: macos-15-intel
             runtime: osx-x64
+          # Fork: cross-built on the Intel runner. GitHub's macOS arm64 pool is
+          # short on capacity (actions/runner-images#15291) and cancels jobs
+          # that get no runner within ~15 min; back to macos-latest once fixed.
           - name: macOS (Apple Silicon)
-            os: macos-latest
+            os: macos-15-intel
             runtime: osx-arm64
           - name: Linux
             os: ubuntu-latest
