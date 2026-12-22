@@ -38,7 +38,9 @@ jobs:
           name: sourcegit.${{ matrix.runtime }}
   osx-app:
     name: Package macOS
-    runs-on: macos-latest
+    # Fork: Intel runner, see the note in build.yml (package.osx-app.sh already
+    # compiles setsid per target arch, so the host arch does not matter).
+    runs-on: macos-15-intel
     strategy:
       matrix:
         runtime: [osx-x64, osx-arm64]
